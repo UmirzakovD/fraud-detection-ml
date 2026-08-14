@@ -1,0 +1,8 @@
+venv/
+data/*.csv
+data/processed/
+__pycache__/
+*.pyc
+catboost_info/
+.ipynb_checkpoints/
+notebooks/*.html
