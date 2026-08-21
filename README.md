@@ -1,18 +1,21 @@
 # IEEE-CIS Fraud Detection
 
-End-to-end fraud detection pipeline: EDA → feature engineering → 4 model (Logistic
-Regression, XGBoost, LightGBM, CatBoost) → Optuna hyperparameter tuning → threshold
-optimization → production considerations (inference latency). Time-based split bilan
-leakage'siz, to'liq ishga tushirilgan va natijalari hujjatlashtirilgan.
+[![CI](https://github.com/UmirzakovD/fraud-detection-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/UmirzakovD/fraud-detection-ml/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Best model: LightGBM — Test ROC-AUC 0.8991 (0.9047 to'liq 590k datasetda) · PR-AUC 0.5308**
+End-to-end fraud detection pipeline: EDA → feature engineering → 4 models (Logistic
+Regression, XGBoost, LightGBM, CatBoost) → Optuna hyperparameter tuning → threshold
+optimization → production considerations (inference latency). Built leakage-free
+with a time-based split, fully run end-to-end, and results documented throughout.
+
+**Best model: LightGBM — Test ROC-AUC 0.8991 (0.9047 on the full 590k dataset) · PR-AUC 0.5308**
 
 | | |
 |---|---|
 | ![Target distribution](images/target_distribution.png) | ![Precision-Recall curve](images/precision_recall_curve.png) |
 | ![LightGBM feature importance](images/feature_importance_lgbm.png) | ![Correlation matrix](images/correlation.png) |
 
-To'liq bajarilgan notebooklar (grafik/jadval/xulosalari bilan) — [`notebooks/`](notebooks/):
+Fully executed notebooks (with charts/tables/conclusions) — [`notebooks/`](notebooks/):
 [01 EDA](notebooks/01_eda.ipynb) · [02 Preprocessing](notebooks/02_preprocessing.ipynb) ·
 [03 Models](notebooks/03_models.ipynb) · [04 Tuning](notebooks/04_tuning.ipynb)
 
@@ -20,120 +23,118 @@ To'liq bajarilgan notebooklar (grafik/jadval/xulosalari bilan) — [`notebooks/`
 
 ## Project Description
 
-Kredit karta tranzaksiyalarini **fraud** (firibgarlik) yoki **legitimate** deb
-tasniflaydigan machine learning loyihasi, Kaggle'ning IEEE-CIS Fraud Detection
-raqobatiga asoslangan. Loyiha EDA'dan tortib, feature engineering, bir nechta
-gradient boosting modelini o'qitish va hyperparameter tuning'gacha to'liq
-pipeline'ni qamrab oladi.
+A machine learning project that classifies credit card transactions as **fraud** or
+**legitimate**, based on Kaggle's IEEE-CIS Fraud Detection competition. The project
+covers the full pipeline: EDA, feature engineering, training several gradient boosting
+models, and hyperparameter tuning.
 
 ## Dataset
 
-- Manba: Kaggle `ieee-fraud-detection` (`train_transaction.csv` + `train_identity.csv`)
-- ~590,540 tranzaksiya x 434 ustun (join'dan keyin)
-- Target: `isFraud` (0 = legitimate, 1 = fraud), **~3.5% fraud** — kuchli imbalanced
-- Vaqt tejash uchun 200,000 qatorlik tasodifiy namuna bilan ishlandi
-  (`USE_FULL_DATA = False` konstantasi orqali istalgan vaqtda to'liq datasetga o'tish mumkin)
+- Source: Kaggle `ieee-fraud-detection` (`train_transaction.csv` + `train_identity.csv`)
+- ~590,540 transactions x 434 columns (after the join)
+- Target: `isFraud` (0 = legitimate, 1 = fraud), **~3.5% fraud** — strongly imbalanced
+- Worked with a 200,000-row random sample to save time
+  (the full dataset can be switched to at any time via the `USE_FULL_DATA = False` constant)
 
 ## Problem Statement
 
-Bank/to'lov tizimi uchun har bir tranzaksiyani real vaqtda "fraud xavfi bor" yoki
-"yo'q" deb baholaydigan model qurish. Asosiy qiyinchilik — kuchli class imbalance
-(3.5% fraud) va noto'g'ri bashorat narxining assimetrik ekanligi (o'tkazib
-yuborilgan fraud — to'g'ridan-to'g'ri moliyaviy zarar; noto'g'ri bloklangan
-legitimate tranzaksiya — mijoz noqulayligi).
+Build a model for a bank/payment system that scores every transaction in real time as
+"fraud risk" or not. The main challenge is the strong class imbalance (3.5% fraud) and
+the asymmetric cost of misprediction (a missed fraud is a direct financial loss; a
+wrongly blocked legitimate transaction is customer friction).
 
 ## EDA Summary
 
-- 200,000 qatorlik namunada 7,099 ta fraud (**3.55%**) — `train_identity`da esa
-  jami 590,540 tranzaksiyaning atigi 24.4% i uchun yozuv bor → **LEFT JOIN**
-  `train_transaction` asosida qilindi (identity yo'qligi ham ma'noli signal:
-  `DeviceType` yo'q tranzaksiyalarda fraud darajasi 2.09%, "mobile"da esa 10.58%).
-- 432 feature ustunidan 110 tasi A guruhda (<5% missing), 108 tasi B guruhda
-  (5-50%), **214 tasi (49.5%) C guruhda** (>50% missing) — guruh bo'yicha
-  differensial strategiya qo'llanildi.
-- `TransactionAmt` o'ng tomonga kuchli cho'zilgan: mean=135.19 median'dan
-  (68.95) 1.96x yuqori, 99-percentile=1104 lekin max=31,937 — log-transform
-  taqsimotni muvozanatliroq qiladi.
-- `ProductCD` bo'yicha fraud darajasi 2.03% (`W`) dan 12.08% (`C`) gacha
-  o'zgaradi (~6x farq); `card1` kesimida ham fraud darajasi keskin farqlanadi —
-  bu ustunlar kuchli signal beradi (drop qilinmadi).
-- Xom ustunlarning target bilan chiziqli korrelyatsiyasi kuchsiz (eng kuchlisi
-  `V44` +0.259) → fraud signali non-linear o'zaro ta'sirlarda yashiringan,
-  boosting modellarni asoslaydi.
+- 7,099 frauds (**3.55%**) in the 200,000-row sample — `train_identity` only has
+  records for 24.4% of the 590,540 total transactions → the join was done as a
+  **LEFT JOIN** on `train_transaction` (missing identity is itself a meaningful
+  signal: fraud rate is 2.09% for transactions with no `DeviceType`, vs. 10.58% for
+  "mobile").
+- Of 432 feature columns, 110 are in group A (<5% missing), 108 in group B
+  (5-50%), and **214 (49.5%) in group C** (>50% missing) — a differentiated
+  strategy was applied per group.
+- `TransactionAmt` is strongly right-skewed: mean=135.19 is 1.96x the median
+  (68.95), 99th percentile=1104 but max=31,937 — a log-transform makes the
+  distribution more balanced.
+- Fraud rate by `ProductCD` ranges from 2.03% (`W`) to 12.08% (`C`) (~6x
+  difference); fraud rate also varies sharply by `card1` — these columns carry
+  strong signal (not dropped).
+- Raw columns have weak linear correlation with the target (strongest is `V44`
+  at +0.259) → the fraud signal lives in non-linear interactions, which is why
+  boosting models are used.
 
-To'liq tahlil: [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb)
+Full analysis: [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb)
 
 ## Preprocessing
 
-- **Time-based split** (`TransactionDT` bo'yicha): train (birinchi 70%) / validation
-  (keyingi 15%) / test (oxirgi 15%). Random split ISHLATILMADI, chunki fraud
-  naqshlari vaqt bo'yicha drift qiladi — random split real production sharoitini
-  haqiqiydan yaxshiroq ko'rsatib, natijani noto'g'ri optimistik qilar edi.
-- **Feature selection**: 439 ustundan **179 tasi drop qilindi** (id_like: 1,
-  constant: 1, almost_constant: 23, high_missing: 3, **duplicate: 151** — eng
-  katta toifa, drop'ning 84% i), **260 ustun qoldi**. `card1`, `addr1`,
-  `DeviceInfo` esa EDA natijasiga asosan ataylab SAQLAB QOLINDI.
-- **Categorical encoding**: label + frequency encoding, FAQAT train qismida fit
-  qilinib, val/test'ga qo'llanildi (leakage oldini olish uchun).
+- **Time-based split** (by `TransactionDT`): train (first 70%) / validation
+  (next 15%) / test (last 15%). A random split was NOT used, because fraud
+  patterns drift over time — a random split would look better than a real
+  production setting and give a falsely optimistic result.
+- **Feature selection**: of 439 columns, **179 were dropped** (id_like: 1,
+  constant: 1, almost_constant: 23, high_missing: 3, **duplicate: 151** — the
+  largest category, 84% of all drops), leaving **260 columns**. `card1`,
+  `addr1`, and `DeviceInfo` were deliberately KEPT based on the EDA findings.
+- **Categorical encoding**: label + frequency encoding, fit ONLY on the train
+  split and applied to val/test (to avoid leakage).
 
-To'liq kod: [`notebooks/02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb),
+Full code: [`notebooks/02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb),
 [`src/preprocessing.py`](src/preprocessing.py)
 
 ## Feature Engineering
 
 - `TransactionAmt_log` — log1p transform
-- `hour`, `dayofweek` — `TransactionDT`dan olingan davriy signal
-- `card1_freq` — `card1` uchun frequency encoding
-- `nan_count` — qator bo'yicha missing ustunlar soni (identity-missing fraud signali)
+- `hour`, `dayofweek` — periodic signal derived from `TransactionDT`
+- `card1_freq` — frequency encoding for `card1`
+- `nan_count` — number of missing columns per row (an identity-missing fraud signal)
 
 ## Models
 
-| Model | Kutubxona | Muhim parametrlar |
+| Model | Library | Key parameters |
 |---|---|---|
 | Logistic Regression | scikit-learn | `class_weight='balanced'`, standardized features |
 | XGBoost | xgboost | `max_depth`, `learning_rate`, `subsample`, `colsample_bytree`, GPU→CPU auto-fallback |
 | LightGBM | lightgbm | `num_leaves`, `max_depth`, `min_child_samples`, GPU→CPU auto-fallback |
 | CatBoost | catboost | native categorical features, `depth`, `l2_leaf_reg`, GPU→CPU auto-fallback |
 
-Barcha boosting modellar `early_stopping_rounds=100` bilan o'qitildi (fixed
-`n_estimators` emas). GPU mavjud bo'lmagan muhitda (bu loyiha Apple Silicon
-noutbukda ishlab chiqilgan, CUDA GPU yo'q) kod avtomatik CPU rejimiga tushadi.
+All boosting models were trained with `early_stopping_rounds=100` (not a fixed
+`n_estimators`). In environments without a GPU (this project was developed on an
+Apple Silicon laptop, no CUDA GPU), the code automatically falls back to CPU mode.
 
-To'liq kod va natijalar: [`notebooks/03_models.ipynb`](notebooks/03_models.ipynb)
+Full code and results: [`notebooks/03_models.ipynb`](notebooks/03_models.ipynb)
 
 ## Hyperparameter Tuning
 
-Vaqt byudjeti tufayli Optuna orqali faqat **LightGBM** tuning qilindi
-(`n_trials=10`, `timeout=600`s, TPE sampler, 10 trial ~169s da tugadi).
-GridSearchCV/RandomizedSearchCV ISHLATILMADI (juda sekin). LightGBM uchun
-topilgan parametr mantig'i (o'xshash `learning_rate`, ekvivalent chuqurlik
-`2^max_depth ≈ num_leaves`, regularizatsiya nisbati) XGBoost va CatBoost uchun
-qo'lda moslashtirildi.
+Given the time budget, only **LightGBM** was tuned via Optuna
+(`n_trials=10`, `timeout=600`s, TPE sampler, 10 trials finished in ~169s).
+GridSearchCV/RandomizedSearchCV were NOT used (too slow). The parameter logic
+found for LightGBM (similar `learning_rate`, equivalent depth via
+`2^max_depth ≈ num_leaves`, regularization ratio) was manually adapted for
+XGBoost and CatBoost.
 
-| Model | Before tuning (val ROC-AUC) | After tuning (val ROC-AUC) | Delta | Yakuniy qaror |
+| Model | Before tuning (val ROC-AUC) | After tuning (val ROC-AUC) | Delta | Final decision |
 |---|---|---|---|---|
-| LightGBM (Optuna bilan tuning qilindi) | 0.9091 | 0.9115 | +0.0025 | tuned qabul qilindi |
-| XGBoost (qo'lda moslashtirildi) | 0.9059 | 0.9127 | +0.0068 | tuned qabul qilindi |
-| CatBoost (qo'lda moslashtirildi) | 0.8919 | 0.8891 | **−0.0028** | **default saqlab qolindi** |
+| LightGBM (tuned via Optuna) | 0.9091 | 0.9115 | +0.0025 | tuned version adopted |
+| XGBoost (manually adapted) | 0.9059 | 0.9127 | +0.0068 | tuned version adopted |
+| CatBoost (manually adapted) | 0.8919 | 0.8891 | **−0.0028** | **defaults kept** |
 
-**Observation:** LightGBM'da topilgan yo'nalish (past `learning_rate` ≈ 0.012,
-kattaroq daraxt, kuchliroq subsample/colsample regularizatsiyasi) XGBoost'ga
-ham yaxshi umumlashdi (Delta +0.0068). CatBoost'da esa aksincha — moslashtirilgan
-parametrlar CatBoost'ning o'z default'idan yomonroq natija berdi (sabab:
-CatBoost'ning yagona `l2_leaf_reg`si LightGBM'ning ikkita alohida `reg_alpha`/
-`reg_lambda`sining o'rtachasi bilan almashtirildi — bu taxminiy moslashtirish
-CatBoost'ning ordered-boosting heuristikasi bilan yaxshi mos kelmadi). **Shu
-sababli CatBoost uchun moslashtirilgan emas, 03-notebookdagi default
-parametrlar yakuniy deb qabul qilindi** — bu ongli qaror: bitta kutubxonada
-topilgan optimal parametrlar boshqasiga har doim ham to'g'ridan-to'g'ri
-ko'chmaydi.
+**Observation:** the direction found for LightGBM (lower `learning_rate` ≈
+0.012, larger trees, stronger subsample/colsample regularization) also
+generalized well to XGBoost (Delta +0.0068). For CatBoost, the opposite
+happened — the adapted parameters performed worse than CatBoost's own
+defaults (reason: CatBoost's single `l2_leaf_reg` was substituted with the
+average of LightGBM's two separate `reg_alpha`/`reg_lambda` values, and this
+approximate adaptation didn't fit well with CatBoost's ordered-boosting
+heuristic). **CatBoost was therefore left untuned, and the default parameters
+from notebook 03 were adopted as final** — a deliberate decision: optimal
+parameters found for one library don't always transfer directly to another.
 
-To'liq kod: [`notebooks/04_tuning.ipynb`](notebooks/04_tuning.ipynb)
+Full code: [`notebooks/04_tuning.ipynb`](notebooks/04_tuning.ipynb)
 
 ## Results
 
-Final baholash **test set**da (model development davomida hech qachon ko'rilmagan,
-faqat shu yakuniy baholashda bir marta ishlatilgan) — 200k qatorlik namunada,
+Final evaluation on the **test set** (never seen during model development,
+used only once for this final evaluation) — on the 200k-row sample,
 time-based split (train 140k / val 30k / test 30k):
 
 | Model | ROC-AUC | PR-AUC | Precision | Recall | F1 |
@@ -143,21 +144,21 @@ time-based split (train 140k / val 30k / test 30k):
 | **LightGBM** | **0.8991** | **0.5308** | 0.8136 | 0.3382 | 0.4778 |
 | CatBoost | 0.8862 | 0.5179 | 0.8009 | 0.3263 | 0.4637 |
 
-**Eng yaxshi model: LightGBM** (test ROC-AUC 0.8991, PR-AUC 0.5308) —
-XGBoost'dan (0.8964) +0.0027, **CatBoost'dan (0.8862, uchala boosting orasida
-eng past) +0.0129** ROC-AUC bo'yicha yuqori. CatBoost'ning pastroq natijasi
-02-notebookda kategorik ustunlar allaqachon label+frequency encoding bilan
-songa aylantirilgani bilan izohlanadi — CatBoost'ning asosiy afzalligi (xom
-string kategoriyalar ustidagi o'zining ichki target-statistics encoding'i)
-shu bilan katta qismini yo'qotadi. Uchala boosting model Logistic Regression
-baseline'dan (0.8253/0.1703) sezilarli ustun keldi — PR-AUC bo'yicha LightGBM
-deyarli 3.1x yaxshi, bu fraud signalining featurelar orasidagi non-linear
-o'zaro ta'sirda joylashganini tasdiqlaydi. Model tanlashda accuracy emas,
-ROC-AUC/PR-AUC/Recall asos qilib olindi — chunki 3.5% fraud sharoitida "hamma
-narsani legitimate" deb bashorat qiladigan trivial model ham ~96.5% accuracy
-ko'rsatar edi, lekin Recall=0 bo'lardi.
+**Best model: LightGBM** (test ROC-AUC 0.8991, PR-AUC 0.5308) — ahead of
+XGBoost (0.8964) by +0.0027, and **ahead of CatBoost (0.8862, the lowest of
+the three boosting models) by +0.0129** on ROC-AUC. CatBoost's lower result
+is explained by the fact that, in notebook 02, categorical columns were
+already converted to numbers via label+frequency encoding — this removes
+most of the benefit of CatBoost's main advantage (its own built-in
+target-statistics encoding over raw string categories). All three boosting
+models clearly outperformed the Logistic Regression baseline (0.8253/0.1703)
+— on PR-AUC, LightGBM is almost 3.1x better, confirming that the fraud
+signal lives in non-linear interactions between features. Model selection
+was based on ROC-AUC/PR-AUC/Recall rather than accuracy — because with 3.5%
+fraud, a trivial model that predicts "everything is legitimate" would still
+score ~96.5% accuracy, while having Recall=0.
 
-**Overfitting (train vs validation ROC-AUC):**
+**Overfitting (train vs. validation ROC-AUC):**
 
 | Model | Train ROC-AUC | Val ROC-AUC | Gap |
 |---|---|---|---|
@@ -166,18 +167,19 @@ ko'rsatar edi, lekin Recall=0 bo'lardi.
 | LightGBM | 0.9937 | 0.9091 | 0.0847 |
 | CatBoost | 0.9569 | 0.8919 | 0.0650 |
 
-`early_stopping_rounds=100` gap'ni nazorat ostida ushlab turdi (masalan XGBoost
-`best_iteration=720`, LightGBM `best_iteration=317` — belgilangan yuqori chegara
-3000ga yetmasdan to'xtagan). Gap'ni yanada kamaytirish uchun 4 ta usul
-(`03_models.ipynb`da batafsil): regularizatsiyani kuchaytirish, feature sonini
-kamaytirish, ko'proq training data, agressivroq early stopping + time-based CV.
+`early_stopping_rounds=100` kept the gap under control (e.g. XGBoost stopped
+at `best_iteration=720`, LightGBM at `best_iteration=317` — both well short
+of the 3000 upper bound). Four approaches to further reduce the gap are
+discussed in detail in `03_models.ipynb`: stronger regularization, fewer
+features, more training data, and more aggressive early stopping combined
+with time-based CV.
 
-### Threshold optimizatsiyasi
+### Threshold optimization
 
-Barcha yuqoridagi Precision/Recall raqamlari default `threshold=0.5`da
-hisoblangan. Validation setda F1-optimal threshold qidirilganda **0.193**
-chiqdi (0.5 emas) — bu shuni ko'rsatadiki, default threshold F1'ni
-maksimallashtirmaydi:
+All Precision/Recall numbers above are computed at the default
+`threshold=0.5`. Searching for the F1-optimal threshold on the validation
+set gave **0.193** (not 0.5) — showing that the default threshold does not
+maximize F1:
 
 | Metric | @0.50 | @0.193 | Delta |
 |---|---|---|---|
@@ -185,76 +187,77 @@ maksimallashtirmaydi:
 | Recall | 0.3382 | 0.4649 | **+0.1267** |
 | F1 | 0.4778 | 0.5072 | +0.0294 |
 
-Confusion matrix (test, 30,000 qator): @0.50 → TN=28,818 FP=85 FN=726 TP=371;
-@0.193 → TN=28,499 FP=404 FN=587 TP=510. Ya'ni threshold'ni tushirish 139 ta
-qo'shimcha fraud tranzaksiyani tutadi (TP 371→510, FN 726→587), buning evaziga
-319 ta qo'shimcha legitimate tranzaksiya noto'g'ri belgilanadi (FP 85→404). Bank
-uchun FN narxi odatda FP narxidan yuqori bo'lgani sababli, bu trade-off
-foydali — threshold FAQAT validation setda tanlandi, test set faqat yakuniy
-tekshiruv uchun ishlatildi (leakage yo'q). ![Precision-Recall curve](images/precision_recall_curve.png)
+Confusion matrix (test, 30,000 rows): @0.50 → TN=28,818 FP=85 FN=726 TP=371;
+@0.193 → TN=28,499 FP=404 FN=587 TP=510. In other words, lowering the
+threshold catches 139 additional fraudulent transactions (TP 371→510, FN
+726→587), at the cost of 319 additional legitimate transactions being
+flagged (FP 85→404). Since the cost of a False Negative is usually higher
+than a False Positive for a bank, this trade-off is worthwhile — the
+threshold was chosen using only the validation set, with the test set used
+solely for final evaluation (no leakage). ![Precision-Recall curve](images/precision_recall_curve.png)
 
-### To'liq datasetda (590,540 qator) qayta o'qitilgan LightGBM
+### LightGBM retrained on the full dataset (590,540 rows)
 
-Eng yaxshi model — LightGBM — to'liq datasetda ham qayta o'qitildi
+The best model — LightGBM — was also retrained on the full dataset
 (`USE_FULL_DATA=True`, train 413k / val 88k / test 88k):
 
-| Versiya | ROC-AUC | PR-AUC | Precision | Recall | F1 |
+| Version | ROC-AUC | PR-AUC | Precision | Recall | F1 |
 |---|---|---|---|---|---|
-| LightGBM (200k namuna) | 0.8991 | 0.5308 | 0.8136 | 0.3382 | 0.4778 |
-| **LightGBM (590k, to'liq dataset)** | **0.9047** | **0.5419** | 0.7916 | 0.3500 | 0.4854 |
+| LightGBM (200k sample) | 0.8991 | 0.5308 | 0.8136 | 0.3382 | 0.4778 |
+| **LightGBM (590k, full dataset)** | **0.9047** | **0.5419** | 0.7916 | 0.3500 | 0.4854 |
 
-To'liq datasetda barcha metrikalar yaxshilandi (ROC-AUC +0.0056, PR-AUC
-+0.0111) — ko'proq misol modelga kam uchraydigan fraud naqshlarini yaxshiroq
-o'rganish imkonini berdi.
+Every metric improved on the full dataset (ROC-AUC +0.0056, PR-AUC +0.0111)
+— more examples let the model learn rare fraud patterns better.
 
-### Inference latency (production argumenti)
+### Inference latency (production argument)
 
-30,000 qatorlik test setda `predict_proba` vaqti o'lchandi:
+`predict_proba` time was measured on the 30,000-row test set:
 
-| Model | Total (ms) | Per 1k qator (ms) |
+| Model | Total (ms) | Per 1k rows (ms) |
 |---|---|---|
 | Logistic Regression | 2.2 | 0.073 |
-| **XGBoost (eng tez boosting)** | 51.6 | 1.721 |
+| **XGBoost (fastest boosting model)** | 51.6 | 1.721 |
 | CatBoost | 65.5 | 2.185 |
 | LightGBM | 106.3 | 3.543 |
 
-Kutilganidan farqli natija: LightGBM eng kam daraxtga ega (317ta, XGBoost'ning
-720tasi va CatBoost'ning 1709tasidan kam) bo'lsa-da, aslida **eng sekin**
-inference qildi — latency bu holatda daraxt soniga emas, kutubxonaning ichki
-predict-implementatsiyasiga bog'liq ekan. Amalda farq (~50-100ms / 30k qator)
-real-time scoring uchun ahamiyatsiz, shuning uchun LightGBM ROC-AUC/PR-AUC
-ustunligi tufayli baribir eng maqbul tanlov bo'lib qoladi.
+A counter-intuitive result: LightGBM has the fewest trees (317, vs. 720 for
+XGBoost and 1709 for CatBoost), yet was actually the **slowest** at
+inference — latency here depends on the library's internal predict
+implementation rather than tree count. In practice the difference (~50-100ms
+/ 30k rows) is negligible for real-time scoring, so LightGBM remains the
+best choice overall thanks to its ROC-AUC/PR-AUC advantage.
 
 ## Feature Importance
 
-Har bir boosting model uchun Top-20 feature importance:
+Top-20 feature importance for each boosting model:
 - ![XGBoost](images/feature_importance_xgb.png)
 - ![LightGBM](images/feature_importance_lgbm.png)
 - ![CatBoost](images/feature_importance_catboost.png)
 
-48 ta union feature orasida faqat **`C1`** — barcha uchala modelning Top-20'siga
-kiradi (past overlap: modellar turli split-mexanizmi tufayli har xil ustunlarga
-urg'u beradi), yana 10 ta feature ikkita modelning Top-20'sida uchraydi
-(batafsil: `03_models.ipynb`, 18-19 bo'lim).
+Of 48 union features, only **`C1`** appears in all three models' Top-20 (low
+overlap: the models emphasize different columns due to different
+split mechanisms), and 10 more features appear in two of the three models'
+Top-20 (details: `03_models.ipynb`, sections 18-19).
 
 ## Business Decision
 
-1000 tranzaksiyadan 100 tasi "fraud" deb belgilansa va shulardan 30 tasi haqiqiy
-fraud bo'lsa: **Precision = 30%**, 70 ta False Positive (mijoz noqulayligi,
-operatsion xarajat). Bank uchun odatda **False Negative (o'tkazib yuborilgan
-fraud) FP'dan qimmatga tushadi** — to'g'ridan-to'g'ri moliyaviy zarar va
-komplayns xavfi. Shu sababli threshold tanlashda ko'pincha Recall'ga ustunlik
-beriladi, hatto Precision pasayishi hisobiga bo'lsa ham.
+If 100 out of 1000 transactions are flagged as "fraud" and 30 of them are
+actually fraud: **Precision = 30%**, with 70 False Positives (customer
+friction, operational cost). For a bank, a **False Negative (a missed
+fraud) usually costs more than a False Positive** — direct financial loss
+and compliance risk. This is why threshold selection often favors Recall,
+even at the cost of lower Precision.
 
-**O'z modelimizdan olingan aniq javob (yuqoridagi Threshold optimizatsiyasi
-bo'limi):** HA, threshold o'zgartirish kerak — default 0.50 F1-optimal emas.
-Threshold'ni 0.193'ga tushirish test setda Recall'ni +12.7 foiz punktga
-oshiradi (0.3382→0.4649, ya'ni 139 ta qo'shimcha fraud tutiladi), Precision
-esa 25.6 foiz punktga tushadi (0.8136→0.5580, 319 ta qo'shimcha FP). FN narxi
-FP narxidan yuqori bo'lgani sababli bu trade-off amalda foydali; yakuniy
-threshold FP/FN narxlarining aniq nisbatiga qarab yanada moslashtirilishi
-mumkin. To'liq tahlil: `03_models.ipynb`, Threshold optimizatsiyasi va
-23-bo'lim.
+**A concrete answer from our own model (see the Threshold optimization
+section above):** YES, the threshold should be changed — the default 0.50
+is not F1-optimal. Lowering the threshold to 0.193 increases Recall on the
+test set by +12.7 percentage points (0.3382→0.4649, i.e. 139 additional
+frauds caught), while Precision drops by 25.6 percentage points
+(0.8136→0.5580, 319 additional False Positives). Since the cost of a False
+Negative is higher than a False Positive, this trade-off is worthwhile in
+practice; the final threshold could be tuned further based on the actual
+FP/FN cost ratio. Full analysis: `03_models.ipynb`, Threshold optimization
+and section 23.
 
 ## Repository Structure
 
@@ -262,6 +265,7 @@ mumkin. To'liq tahlil: `03_models.ipynb`, Threshold optimizatsiyasi va
 fraud-detection-ml/
 ├── README.md
 ├── requirements.txt
+├── requirements-dev.txt
 ├── notebooks/
 │   ├── 01_eda.ipynb
 │   ├── 02_preprocessing.ipynb
@@ -269,6 +273,8 @@ fraud-detection-ml/
 │   └── 04_tuning.ipynb
 ├── src/
 │   └── preprocessing.py
+├── tests/
+│   └── test_preprocessing.py
 └── images/
     ├── target_distribution.png
     ├── correlation.png
@@ -286,6 +292,20 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Kaggle credentials (`~/.kaggle/kaggle.json` yoki `KAGGLE_API_TOKEN` env var) sozlangach,
-`data/` papkasiga `train_transaction.csv` va `train_identity.csv` fayllarini joylashtirib,
-notebooklarni ketma-ket (`01` → `02` → `03` → `04`) ishga tushiring.
+Once Kaggle credentials are configured (`~/.kaggle/kaggle.json` or the
+`KAGGLE_API_TOKEN` env var), place `train_transaction.csv` and
+`train_identity.csv` in the `data/` folder and run the notebooks in order
+(`01` → `02` → `03` → `04`).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+Unit tests cover the pure preprocessing functions in
+[`src/preprocessing.py`](src/preprocessing.py) — memory downcasting,
+the time-based split, feature engineering, column-drop selection, and
+categorical/frequency encoders (including the leak-free "fit on train
+only" behavior).

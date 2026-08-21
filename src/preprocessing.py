@@ -83,7 +83,6 @@ def load_and_join(
     downstream steps run fast; for the final model this should be disabled
     (see USE_FULL_DATA in the model notebooks).
     """
-    dtypes_txn = {}
     df_txn = pd.read_csv(transaction_path)
     df_id = pd.read_csv(identity_path)
 
